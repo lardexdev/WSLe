@@ -1,0 +1,10 @@
+*.exe
+*.qcow2
+*.iso
+*.tar
+keys/
+known_hosts
+state.json
+distros.json
+snapshots.json
+logs/
