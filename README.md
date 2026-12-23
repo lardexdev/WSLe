@@ -1,4 +1,4 @@
-# WSLe 1.4.6 (WSL Enhanced)
+# WSLe 1.4.9 (WSL Enhanced)
 
 Arch Linux for Windows with WSL-style commands, native snapshots, and
 a shared folder. `wsle.exe` is a native Windows executable usable from
