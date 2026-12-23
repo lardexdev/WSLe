@@ -1,0 +1,94 @@
+name: Build wsle.exe
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create (e.g. v1.1). Leave empty for a build-only run."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build wsle.exe (Windows amd64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache: false
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build wsle.exe and WSLeSetup.exe
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          go build -trimpath -ldflags "-s -w" -o ..\wsle.exe .
+          Copy-Item ..\wsle.exe setup\payload.bin -Force
+          $env:GOOS=''; $env:GOARCH=''
+          go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -manifest setup\WSLeSetup.exe.manifest -o setup\rsrc_windows_amd64.syso
+          $env:GOOS='windows'; $env:GOARCH='amd64'
+          go build -trimpath -ldflags "-s -w" -o ..\WSLeSetup.exe ./setup
+          Get-Item ..\wsle.exe, ..\WSLeSetup.exe | Select-Object Name, Length
+          (Get-FileHash ..\wsle.exe -Algorithm SHA256).Hash | Out-File ..\wsle.exe.sha256 -Encoding ascii
+          (Get-FileHash ..\WSLeSetup.exe -Algorithm SHA256).Hash | Out-File ..\WSLeSetup.exe.sha256 -Encoding ascii
+          Get-Content ..\wsle.exe.sha256, ..\WSLeSetup.exe.sha256
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          ..\wsle.exe --help
+          ..\wsle.exe --lang en --status
+
+      - name: Upload wsle.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wsle-exe
+          path: |
+            wsle.exe
+            wsle.exe.sha256
+            WSLeSetup.exe
+            WSLeSetup.exe.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          if (-not $tag) { $tag = $env:GITHUB_REF_NAME }
+          $notes = @"
+          WSLe $tag (WSL Enhanced)
+
+          Arch Linux in Windows with WSL-style commands, hidden QEMU engine, qcow2 disk, native snapshots, and a shared folder.
+
+          Recommended: download WSLeSetup.exe and double-click it. It asks for administrator rights (UAC) and installs or updates WSLe as a Windows component (System32, Settings > Apps, Windows Terminal profile). Then open a new terminal and type wsle.
+
+          wsle.exe is also available for the direct route (right-click > Run as administrator once). SHA256 hashes are in the .sha256 files.
+          "@
+          gh release create $tag ..\WSLeSetup.exe ..\WSLeSetup.exe.sha256 ..\wsle.exe ..\wsle.exe.sha256 --title "WSLe $tag" --notes $notes --target $env:GITHUB_SHA
