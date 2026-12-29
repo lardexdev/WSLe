@@ -232,7 +232,7 @@ wsle --config gui_gl=off :: disable virgl host GL (software rendering)
 `--gui` starts (or reuses) the VM with a real QEMU display window
 (`-display sdl,gl=on`, `virtio-vga-gl`, `usb-tablet` for an absolute
 pointer). **Virgl is on by default** (`gui_gl=on`): guest OpenGL
-(mesa `virpipe`) is translated by virglrenderer to the host OpenGL
+(mesa auto-selects the `virtio_gpu` DRI driver; no driver override is forced) is translated by virglrenderer to the host OpenGL
 driver, so on Windows the QEMU SDL GL context runs on your real GPU
 (e.g. an RTX 4050). Presentation is SDL, not GTK: the GTK GL surface
 came up transparent on Windows (alpha never composited), while SDL
@@ -240,9 +240,10 @@ presents an opaque GL window. WSLe probes `qemu -display help`:
 no SDL falls back to GTK readback (`gtk,gl=off`, virgl rendering
 kept, slower presentation), no virgl device falls back to software. Vulkan apps work only via virglrenderer Venus
 when the QEMU build provides it; this is not CUDA or DirectX 12.
-If the GL context fails, the session falls back to llvmpipe
-software rendering with a warning (`wsle --config gui_gl=off`
-disables virgl entirely). `--psp` (also alone, implying `--gui`)
+If cage's GL renderer fails to start, cage is retried once with
+`WLR_RENDERER=pixman` (software compositor, window still works)
+with a bilingual warning; llvmpipe app rendering is likewise
+reported (`wsle --config gui_gl=off` disables virgl entirely). `--psp` (also alone, implying `--gui`)
 renders at exactly **480x272@60Hz** — QEMU preferred mode
 `xres=480,yres=272`, cage output pinned with `wlr-randr`, app
 fullscreen, 60fps vsync cap — for PSP streaming and launches the app inside **cage**, a real Wayland
