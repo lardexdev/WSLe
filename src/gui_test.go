@@ -26,8 +26,8 @@ func argPair(args []string, key, val string) bool {
 func TestGuiQemuArgs(t *testing.T) {
 	c := &Config{Memory: "4G", SSHPort: 2222, SharePort: 5640, DiskPath: "wsle.qcow2", Gui: true, GuiGL: true, DryRun: true}
 	args := qemuArgs(c, modeInstalled, "", nil, vmAttempt{accel: "tcg", accelArg: "tcg", cpu: "max"}, "")
-	if !argPair(args, "-display", "gtk,gl=on") {
-		t.Errorf("GUI dry-run args lack -display gtk,gl=on (virgl default): %v", args)
+	if !argPair(args, "-display", "sdl,gl=on") {
+		t.Errorf("GUI dry-run args lack -display sdl,gl=on (virgl default, SDL presentation): %v", args)
 	}
 	if !argPair(args, "-vga", "none") || argPair(args, "-vga", "std") {
 		t.Errorf("GUI args must use -vga none (virtio-gpu instead): %v", args)
@@ -103,7 +103,7 @@ func TestGuiVirglOffAndPSP(t *testing.T) {
 	// PSP: exactly 480x272 preferred mode, virgl still default on.
 	c.GuiGL, c.GuiPSP = true, true
 	args = qemuArgs(c, modeInstalled, "", nil, vmAttempt{accel: "tcg", accelArg: "tcg", cpu: "max"}, "")
-	if !hasArg(args, "virtio-vga-gl,xres=480,yres=272") || !argPair(args, "-display", "gtk,gl=on") {
+	if !hasArg(args, "virtio-vga-gl,xres=480,yres=272") || !argPair(args, "-display", "sdl,gl=on") {
 		t.Errorf("PSP args lack 480x272 virgl device: %v", args)
 	}
 	launch := guiLaunchCommand(c, []string{"foot"})
@@ -119,6 +119,20 @@ func TestGuiVirglOffAndPSP(t *testing.T) {
 		if err != nil || o.action != "gui" || !cc.GuiPSP {
 			t.Errorf("parse %v: action=%q psp=%v err=%v", argv, o.action, cc.GuiPSP, err)
 		}
+	}
+	// Fallbacks: gtk readback keeps virgl device; software drops it.
+	c.GuiPSP, c.GuiDisplay = false, "gtk-readback"
+	args = qemuArgs(c, modeInstalled, "", nil, vmAttempt{accel: "tcg", accelArg: "tcg", cpu: "max"}, "")
+	if !argPair(args, "-display", "gtk,gl=off") || !hasArg(args, "virtio-vga-gl") {
+		t.Errorf("gtk-readback must keep virtio-vga-gl: %v", args)
+	}
+	c.GuiDisplay = "software"
+	args = qemuArgs(c, modeInstalled, "", nil, vmAttempt{accel: "tcg", accelArg: "tcg", cpu: "max"}, "")
+	if !argPair(args, "-display", "gtk") || !hasArg(args, "virtio-gpu-pci") {
+		t.Errorf("software fallback must be gtk + virtio-gpu-pci: %v", args)
+	}
+	if !qemuDisplayListed("none\nsdl\ngtk\n", "sdl") || qemuDisplayListed("none\ngtk\n", "sdl") {
+		t.Error("qemuDisplayListed sdl probe wrong")
 	}
 	// gui_gl config persists, default on.
 	t.Setenv("WSLE_DATA_DIR", t.TempDir())

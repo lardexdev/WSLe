@@ -1,10 +1,10 @@
 package main
 
-// Paths and state. WSLe uses THE SAME paths as WSLe predecessor 1.3
-// (%LOCALAPPDATA%\WSLe predecessor: wsle.qcow2, state.json, iso\, boot\,
-// logs\, qemu.pid): an Arch already installed by WSLe predecessor is adopted
+// Paths and state. WSLe uses THE SAME paths as ArchShell 1.3
+// (%LOCALAPPDATA%\ArchShell: archshell.qcow2, state.json, iso\, boot\,
+// logs\, qemu.pid): an Arch already installed by ArchShell is adopted
 // in place, without moving or deleting anything. The original
-// WSLe predecessor state is kept in state.json.wsle.bak at the first
+// ArchShell state is kept in state.json.archshell.bak at the first
 // migration.
 
 import (
@@ -69,6 +69,7 @@ type Config struct {
 	Gui           bool     // WSLEG Wayland GUI: QEMU display window (wsle --gui / --config gui=on)
 	GuiGL         bool     // virgl host-GL acceleration, default ON (wsle --config gui_gl=off)
 	GuiPSP        bool     // PSP mode: exactly 480x272@60 (wsle --gui --psp)
+	GuiDisplay    string   // runtime probe result: ""|sdl-gl|gtk-readback|software
 	BootIso       string
 	CustomKernel  string
 	CustomInitrd  string
@@ -81,7 +82,7 @@ type State struct {
 	Installed bool   `json:"installed"`
 	User      string `json:"user,omitempty"`
 	SSHPort   int    `json:"sshPort,omitempty"`
-	// WSLe fields (absent in WSLe predecessor 1.3 states)
+	// WSLe fields (absent in ArchShell 1.3 states)
 	WSLeVersion   string   `json:"wsleVersion,omitempty"`
 	SharedDir     string   `json:"sharedDir,omitempty"`
 	Memory        string   `json:"memory,omitempty"`
@@ -118,8 +119,8 @@ type State struct {
 // existing Arch is adopted in place wherever it lives; nothing is
 // moved or deleted. With no installation anywhere, the WSLe
 // location is used for new installs.
-func legacyDirName() string  { return "Arch" + "Shell" }
-func legacyDiskName() string { return "arch" + "shell.qcow2" }
+func legacyDirName() string  { return "ArchShell" }
+func legacyDiskName() string { return "archshell.qcow2" }
 
 type dataLocation struct {
 	Dir      string
@@ -207,7 +208,7 @@ func dataDir() string {
 // dataLocationLabel names the location in use for --status/--doctor.
 func (c *Config) dataLocationLabel() string {
 	if c.DataLegacy {
-		return L("legacy location, adopted in place", "posizione legacy, adottata sul posto")
+		return L("legacy ArchShell location, adopted in place", "posizione legacy ArchShell, adottata sul posto")
 	}
 	return L("WSLe location", "posizione WSLe")
 }
@@ -476,7 +477,7 @@ func adoptDiskIfNeeded(c *Config) bool {
 		st.SharePort = c.SharePort
 	}
 	if st.Hostname == "" {
-		st.Hostname = "wsle" // hostname of WSLe predecessor installations
+		st.Hostname = "archshell" // hostname of ArchShell installations
 	}
 	if err := c.saveState(st); err != nil {
 		fmt.Println(L(
@@ -500,10 +501,10 @@ func adoptDiskIfNeeded(c *Config) bool {
 	return true
 }
 
-// migrate adopts an existing WSLe predecessor installation: same disk, same
+// migrate adopts an existing ArchShell installation: same disk, same
 // paths, state extended with the WSLe fields and a backup of the
 // original. It moves and deletes no data. It returns true if this was
-// a existing Arch installation (vconsole/shared fix still due).
+// a pre-WSLe ArchShell installation (vconsole/shared fix still due).
 func (c *Config) migrate() bool {
 	if adoptDiskIfNeeded(c) {
 		return true // adopted disk: the guest fix is due
@@ -524,8 +525,8 @@ func (c *Config) migrate() bool {
 	if _, err := os.Stat(c.DiskPath); err != nil && !st.Installed {
 		return false
 	}
-	// One-time backup of the original WSLe predecessor state.
-	bak := c.StatePath + ".wsle.bak"
+	// One-time backup of the original ArchShell state.
+	bak := c.StatePath + ".archshell.bak"
 	if _, err := os.Stat(bak); os.IsNotExist(err) {
 		if b, err := os.ReadFile(c.StatePath); err == nil {
 			_ = os.WriteFile(bak, b, 0o644)
@@ -535,7 +536,7 @@ func (c *Config) migrate() bool {
 		st.SharedDir = c.SharedDir
 	}
 	if st.Hostname == "" {
-		st.Hostname = "wsle" // hostname of WSLe predecessor installations
+		st.Hostname = "archshell" // hostname of ArchShell installations
 	}
 	_ = c.saveState(st)
 	return st.Installed && !st.FixApplied

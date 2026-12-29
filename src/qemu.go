@@ -289,20 +289,42 @@ const (
 // (live/install stay headless serial, as before).
 func (c *Config) guiEnabled(mode vmMode) bool { return c.Gui && mode == modeInstalled }
 
-// guiDisplay: a real QEMU window on Windows (-display gtk, shipped
+// guiDisplay: a real QEMU window on Windows (SDL GL presentation;
 // with the official QEMU Windows build); dry-run shows the same GUI
 // arguments on any host so they can be inspected/tested. A non-Windows
 // real run keeps -display none (virtio-gpu still presented to the guest).
 func (c *Config) guiDisplay() string {
 	if runtime.GOOS == "windows" || c.DryRun {
 		if c.GuiGL {
-			// virgl: guest OpenGL is translated by virglrenderer to
-			// the host OpenGL driver (e.g. the RTX 4050 on Windows).
-			return "gtk,gl=on"
+			// virgl guest OpenGL -> virglrenderer -> host GL (RTX).
+			// Presentation via SDL GL, not GTK GL: on Windows the
+			// GTK GL surface came up transparent (alpha never
+			// composited by DWM, black only over the terminal),
+			// verified on Antonio's PC 2026-12-29. SDL presents an
+			// opaque GL window. Probe fallbacks below.
+			switch c.GuiDisplay {
+			case "gtk-readback":
+				return "gtk,gl=off"
+			case "software":
+				return "gtk"
+			default:
+				return "sdl,gl=on"
+			}
 		}
 		return "gtk"
 	}
 	return "none"
+}
+
+// qemuDisplayListed reports whether `qemu -display help` lists name
+// (lines are bare display names, e.g. "sdl", "gtk", "none").
+func qemuDisplayListed(helpOutput, name string) bool {
+	for _, line := range strings.Split(helpOutput, "\n") {
+		if strings.TrimSpace(line) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // guiDevice is the virtio GPU presented to the guest. With GL on,
@@ -311,7 +333,7 @@ func (c *Config) guiDisplay() string {
 // rendering. PSP mode pins the preferred mode to exactly 480x272.
 func (c *Config) guiDevice() string {
 	dev := "virtio-gpu-pci"
-	if c.GuiGL {
+	if c.GuiGL && c.GuiDisplay != "software" {
 		dev = "virtio-vga-gl"
 	}
 	if c.GuiPSP {
@@ -346,8 +368,30 @@ func probeGuiGL(c *Config) {
 	}
 	out, err := exec.Command(qemuPath, "-device", "help").CombinedOutput()
 	if err == nil && qemuDeviceListed(string(out), "virtio-vga-gl") {
+		// Virgl device present: prefer SDL GL presentation.
+		dout, derr := exec.Command(qemuPath, "-display", "help").CombinedOutput()
+		if derr == nil && qemuDisplayListed(string(dout), "sdl") {
+			c.GuiDisplay = "sdl-gl"
+			return
+		}
+		if derr == nil && qemuDisplayListed(string(dout), "gtk") {
+			// No SDL: keep virgl rendering, present via GTK with
+			// GL off (readback path), avoiding the transparent
+			// GTK GL surface. Slower presentation, same guest GL.
+			c.GuiDisplay = "gtk-readback"
+			fmt.Println(L(
+				"WSLEG WARNING: this QEMU build has no SDL display, so virgl presentation falls back to GTK readback (gtk,gl=off) for this start. Guest OpenGL stays on the host GPU; presentation may be slower.",
+				"WSLEG AVVISO: questa build di QEMU non ha display SDL, quindi la presentazione virgl ripiega su GTK readback (gtk,gl=off) per questo avvio. OpenGL guest resta su GPU host; presentazione può essere più lenta."))
+			return
+		}
+		c.GuiDisplay = "software"
+		fmt.Println(L(
+			"WSLEG WARNING: no SDL or GTK display in this QEMU build, falling back to software rendering (llvmpipe) for this start. Your gui_gl setting is unchanged.",
+			"WSLEG AVVISO: nessun display SDL o GTK in questa build QEMU, ripiego su rendering software (llvmpipe) per questo avvio. La tua impostazione gui_gl resta invariata."))
+		c.GuiGL = false
 		return
 	}
+	c.GuiDisplay = "software"
 	c.GuiGL = false
 	fmt.Println(L(
 		"WSLEG WARNING: this QEMU build has no virtio-vga-gl device (no virglrenderer), so host-GL/virgl cannot run: falling back to virtio-gpu-pci + software rendering (llvmpipe) for this start. Your gui_gl setting is unchanged.",
