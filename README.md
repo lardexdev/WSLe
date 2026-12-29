@@ -10,6 +10,54 @@ WSLe runs Arch Linux on a hidden QEMU engine with a qcow2 disk and
 WHPX acceleration. The Arch console runs in your terminal; the
 `qemu-system-x86_64.exe` process is visible in Task Manager.
 
+## From ArchShell to WSLe: you lose nothing
+
+WSLe uses **the same original ArchShell paths**:
+
+```
+%LOCALAPPDATA%\ArchShell\
+  archshell.qcow2     persistent Arch disk (qcow2)
+  state.json          installation state
+  iso\  boot\  logs\  qemu.pid
+```
+
+WSLe checks **both** data locations on every start — the current
+`%LOCALAPPDATA%\WSLe\wsle.qcow2` and the legacy ArchShell location
+above — and adopts whichever holds a real installation (disk plus
+state). If both hold one, the WSLe location wins and `wsle --status`
+reports the other disk. New installs go to the WSLe location.
+
+If Arch is already installed by ArchShell, WSLe **detects it and reuses
+it in place**: no reinstallation, no data moved. The original state is
+preserved in `state.json.archshell.bak`. The only thing to do once is:
+
+```bat
+wsle --fix
+```
+
+which applies the following inside Arch (over SSH, **without pasting
+commands**):
+
+- **vconsole fix**: masks `systemd-vconsole-setup.service` and removes
+  `/etc/vconsole.conf` (backup `.wsle-bak`). At boot,
+  `kbd_mode: KDSKBMODE: Inappropriate ioctl for device` and
+  `Couldn't open /dev/console` disappear. They were **harmless** (Arch
+  booted anyway, filesystem clean): the WSLe console is serial
+  (`ttyS0`), not a virtual console, and `kbd_mode` cannot set the
+  keymap/font on a serial line. The `it_IT.UTF-8` locale stays; the
+  console keymap is not needed, input comes from the Windows terminal.
+- **shared folder**: a `wsle-shared.service` unit that mounts the
+  chosen Windows folder at `~/shared` (and `/mnt/shared`).
+- **WSLe SSH key** in `authorized_keys`, so `wsle -- command` works
+  without a password.
+
+`--fix` may ask for the SSH password and the `sudo` password: they are
+your Arch passwords, typed in the terminal. If Arch was off, it starts
+it in the background and leaves it running when the fix finishes.
+
+**New installations** (`wsle --install`) already include the fix, the
+shared folder, and the SSH key: `--fix` is not needed.
+
 ## Commands (WSL style)
 
 | Command | What it does |
@@ -65,14 +113,6 @@ opens the native Windows folder-picker dialog (no PowerShell:
 folder is visible in Arch as **`~/shared`** (symlink `/mnt/shared`),
 readable and writable from both sides. Default if you do not choose:
 `%USERPROFILE%\WSLe\shared`, created on request.
-
-WSLe data lives in `%LOCALAPPDATA%\WSLe` (`wsle.qcow2`, `state.json`,
-`iso\`, `boot\`, `logs\`). On every start WSLe also checks the older
-data location from before WSLe existed and adopts whichever holds a
-real installation (disk plus state), in place, without moving
-anything; if both hold one, the WSLe location wins and
-`wsle --status` reports the other disk. New installs go to the WSLe
-location.
 
 The 9P server is **inside `wsle.exe`** (a 9P2000
 implementation in Go, loopback only `127.0.0.1:5640`, jailed to the
@@ -190,11 +230,15 @@ wsle --config gui_gl=off :: disable virgl host GL (software rendering)
 ```
 
 `--gui` starts (or reuses) the VM with a real QEMU display window
-(`-display gtk,gl=on`, `virtio-vga-gl`, `usb-tablet` for an absolute
+(`-display sdl,gl=on`, `virtio-vga-gl`, `usb-tablet` for an absolute
 pointer). **Virgl is on by default** (`gui_gl=on`): guest OpenGL
 (mesa `virpipe`) is translated by virglrenderer to the host OpenGL
-driver, so on Windows the QEMU gtk GL context runs on your real GPU
-(e.g. an RTX 4050). Vulkan apps work only via virglrenderer Venus
+driver, so on Windows the QEMU SDL GL context runs on your real GPU
+(e.g. an RTX 4050). Presentation is SDL, not GTK: the GTK GL surface
+came up transparent on Windows (alpha never composited), while SDL
+presents an opaque GL window. WSLe probes `qemu -display help`:
+no SDL falls back to GTK readback (`gtk,gl=off`, virgl rendering
+kept, slower presentation), no virgl device falls back to software. Vulkan apps work only via virglrenderer Venus
 when the QEMU build provides it; this is not CUDA or DirectX 12.
 If the GL context fails, the session falls back to llvmpipe
 software rendering with a warning (`wsle --config gui_gl=off`
