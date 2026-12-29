@@ -25,7 +25,7 @@ import (
 //go:embed payload.bin
 var payload []byte
 
-const setupVersion = "1.4.9"
+const setupVersion = "1.5.0"
 
 // validPayload reports whether the embedded payload is a real
 // wsle.exe build (PE magic and a plausible size), not the source
