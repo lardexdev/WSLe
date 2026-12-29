@@ -63,10 +63,15 @@ echo "[WSLe] __M_GUI_READY__"
 // the app, or launches the app inside the already-running cage.
 // WAYLAND_DISPLAY/XDG_RUNTIME_DIR are exported for the session; cage
 // itself sets WAYLAND_DISPLAY and DISPLAY (XWayland) for its child.
-// With gui_gl on (default) mesa uses the virpipe driver, so guest
-// OpenGL goes through virglrenderer to the host OpenGL driver; if
-// the GL context fails the session still starts on llvmpipe and the
-// renderer line reported back makes the fallback visible. PSP mode
+// With gui_gl on (default) no mesa driver override is exported:
+// mesa auto-selects the virtio_gpu DRI driver on virtio-vga-gl and
+// guest OpenGL goes through virglrenderer to the host OpenGL
+// driver. Forcing GALLIUM_DRIVER/MESA_LOADER_DRIVER_OVERRIDE=virpipe
+// breaks EGL (virpipe is not a DRI driver name; virtio_gpu is):
+// cage died with "failed to create dri2 screen" on Windows SDL GL.
+// If cage still fails to start with GL, it is retried once with
+// WLR_RENDERER=pixman (software compositor, window works) and a
+// bilingual warning, so the GUI never dead-ends. PSP mode
 // pins the cage output to exactly 480x272@60 (wlr-randr custom mode
 // when the preferred mode differs) and caps frames at 60 via vsync.
 func guiLaunchCommand(c *Config, app []string) string {
@@ -80,7 +85,7 @@ func guiLaunchCommand(c *Config, app []string) string {
 	appCmd := strings.Join(parts, " ")
 	env := `export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" XDG_SESSION_TYPE=wayland LIBSEAT_BACKEND=seatd; `
 	if c.GuiGL {
-		env += `export GALLIUM_DRIVER=virpipe MESA_LOADER_DRIVER_OVERRIDE=virpipe; `
+		env += `unset GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE; `
 	} else {
 		env += `export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe; `
 	}
@@ -94,6 +99,15 @@ func guiLaunchCommand(c *Config, app []string) string {
 		pspMode = `out=$(wlr-randr 2>/dev/null | head -n1 | awk '{print $1}'); ` +
 			`[ -n "$out" ] && wlr-randr --output "$out" --custom-mode 480x272@60Hz >/dev/null 2>&1 || true; `
 	}
+	fallback := ""
+	if c.GuiGL {
+		// Cage GL/EGL failure must not dead-end the GUI: retry once
+		// with the pixman software renderer (compositor on CPU,
+		// window still works); host prints the bilingual warning
+		// when it sees the marker.
+		fallback = `if ! pgrep -x cage >/dev/null 2>&1; then echo WSLEG_CAGE_PIXMAN_FALLBACK; ` +
+			`WLR_RENDERER=pixman nohup cage -- ` + appCmd + ` >>~/.cache/wsle-gui.log 2>&1 & sleep 2; fi; `
+	}
 	return env +
 		`mkdir -p "$XDG_RUNTIME_DIR" ~/.cache; ` +
 		`if pgrep -x cage >/dev/null 2>&1; then ` +
@@ -101,7 +115,7 @@ func guiLaunchCommand(c *Config, app []string) string {
 		`export WAYLAND_DISPLAY="$(basename "$sock")" DISPLAY="${DISPLAY:-:0}"; ` + pspMode +
 		`nohup ` + appCmd + ` >>~/.cache/wsle-gui.log 2>&1 & ` +
 		`else nohup cage -- ` + appCmd + ` >>~/.cache/wsle-gui.log 2>&1 & fi; ` +
-		`sleep 2; ` + pspMode +
+		`sleep 2; ` + fallback + pspMode +
 		`renderer=$(DISPLAY="${DISPLAY:-:0}" glxinfo -B 2>/dev/null | grep -i 'OpenGL renderer' | head -n1); ` +
 		`echo "WSLEG_RENDERER: ${renderer:-unknown}"; ` +
 		`pgrep -x cage >/dev/null && echo WSLEG_CAGE_RUNNING || { echo WSLEG_CAGE_FAILED; tail -n 20 ~/.cache/wsle-gui.log; exit 1; }`
@@ -170,6 +184,10 @@ func cmdGui(c *Config, app []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "WSLe:", err)
 		return 1
+	}
+	if strings.Contains(out, "WSLEG_CAGE_PIXMAN_FALLBACK") {
+		fmt.Println(L("WSLEG WARNING: cage GL renderer failed to start, retried with WLR_RENDERER=pixman: the compositor is software-rendered but the window works. Guest OpenGL acceleration is unavailable in this session; see ~/.cache/wsle-gui.log.",
+			"WSLEG AVVISO: renderer GL di cage non partito, riprovato con WLR_RENDERER=pixman: il compositor è renderizzato via software ma la finestra funziona. Accelerazione OpenGL guest non disponibile in questa sessione; vedi ~/.cache/wsle-gui.log."))
 	}
 	if c.GuiGL && strings.Contains(strings.ToLower(out), "llvmpipe") {
 		fmt.Println(L("WSLEG WARNING: virgl GL context unavailable, fell back to llvmpipe software rendering. Check the host OpenGL driver / QEMU gtk GL; disable with wsle --config gui_gl=off to silence this.",

@@ -87,7 +87,7 @@ func TestGuiParseArgsAndScripts(t *testing.T) {
 		}
 	}
 	launch := guiLaunchCommand(&Config{GuiGL: true}, nil)
-	for _, want := range []string{"cage -- foot", "XDG_RUNTIME_DIR", "LIBSEAT_BACKEND=seatd", "WAYLAND_DISPLAY", "GALLIUM_DRIVER=virpipe", "DISPLAY=\"${DISPLAY:-:0}\" glxinfo"} {
+	for _, want := range []string{"cage -- foot", "XDG_RUNTIME_DIR", "LIBSEAT_BACKEND=seatd", "WAYLAND_DISPLAY", "unset GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE", "WLR_RENDERER=pixman", "WSLEG_CAGE_PIXMAN_FALLBACK", "DISPLAY=\"${DISPLAY:-:0}\" glxinfo"} {
 		if !strings.Contains(launch, want) {
 			t.Errorf("launch command lacks %q: %s", want, launch)
 		}
@@ -158,5 +158,19 @@ func TestQemuDeviceListed(t *testing.T) {
 	}
 	if qemuDeviceListed("", "virtio-vga-gl") {
 		t.Error("empty help output lists nothing")
+	}
+}
+
+func TestGuiLaunchNoVirpipeOverride(t *testing.T) {
+	gl := guiLaunchCommand(&Config{GuiGL: true}, nil)
+	if strings.Contains(gl, "GALLIUM_DRIVER=virpipe") || strings.Contains(gl, "MESA_LOADER_DRIVER_OVERRIDE=virpipe") {
+		t.Errorf("gui_gl launch must not force virpipe (breaks EGL dri2): %s", gl)
+	}
+	off := guiLaunchCommand(&Config{GuiGL: false}, nil)
+	if !strings.Contains(off, "LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe") {
+		t.Errorf("gui_gl=off must keep llvmpipe env: %s", off)
+	}
+	if strings.Contains(off, "WLR_RENDERER=pixman") {
+		t.Errorf("pixman retry is GL-failure only, not gui_gl=off: %s", off)
 	}
 }
