@@ -1,4 +1,4 @@
-# WSLe 1.4.9 (WSL Enhanced)
+# WSLe 1.5.0 (WSL Enhanced)
 
 Arch Linux for Windows with WSL-style commands, native snapshots, and
 a shared folder. `wsle.exe` is a native Windows executable usable from
@@ -21,6 +21,7 @@ WHPX acceleration. The Arch console runs in your terminal; the
 | `wsle --list --verbose` | Distros and state: `Arch Running/Stopped` |
 | `wsle --status` | State, paths, configuration |
 | `wsle --start` | Starts Arch in the background (like the WSL service) |
+| `wsle --gui [app...]` | WSLEG: Wayland GUI window (cage + XWayland, default app `foot`); `wsle --config gui=on` keeps the display |
 | `wsle --shutdown` | Clean shutdown (`poweroff` over SSH) |
 | `wsle --terminate Arch` | Forced stop (like pulling the plug) |
 | `wsle --unregister Arch` | Deletes disk/installation/snapshots, **always keeps the cached ISO** (confirmation `DELETE`/`ELIMINA`) |
@@ -177,6 +178,45 @@ never on the Windows disk, never in logs.
 If Arch is already installed, `--install` touches nothing; to reinstall
 from scratch (deletes the disk): `wsle --install --force`.
 
+## WSLEG: Wayland GUI apps
+
+```bat
+wsle --gui              :: foot terminal in a Wayland window
+wsle --gui firefox      :: any installed GUI app
+wsle --gui --psp        :: PSP mode: exactly 480x272@60Hz
+wsle --config gui=on    :: keep the display window on every start
+wsle --config gui=off   :: back to headless
+wsle --config gui_gl=off :: disable virgl host GL (software rendering)
+```
+
+`--gui` starts (or reuses) the VM with a real QEMU display window
+(`-display gtk,gl=on`, `virtio-vga-gl`, `usb-tablet` for an absolute
+pointer). **Virgl is on by default** (`gui_gl=on`): guest OpenGL
+(mesa `virpipe`) is translated by virglrenderer to the host OpenGL
+driver, so on Windows the QEMU gtk GL context runs on your real GPU
+(e.g. an RTX 4050). Vulkan apps work only via virglrenderer Venus
+when the QEMU build provides it; this is not CUDA or DirectX 12.
+If the GL context fails, the session falls back to llvmpipe
+software rendering with a warning (`wsle --config gui_gl=off`
+disables virgl entirely). `--psp` (also alone, implying `--gui`)
+renders at exactly **480x272@60Hz** — QEMU preferred mode
+`xres=480,yres=272`, cage output pinned with `wlr-randr`, app
+fullscreen, 60fps vsync cap — for PSP streaming and launches the app inside **cage**, a real Wayland
+compositor (wlroots) running on the guest DRM/KMS device, with
+**XWayland** for X11 apps (`DISPLAY` is set for the app;
+`WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR` are exported in the session).
+On the first `--gui` run only, missing guest packages (`cage`,
+`xorg-xwayland`, `foot`, `mesa`, `seatd`) are installed with pacman
+and `seatd` is enabled. If Arch is already running headless, a QEMU
+display cannot be hot-added: `wsle --shutdown` first, then
+`wsle --gui`.
+
+Honest limits: this is **one QEMU window holding the guest desktop**,
+not per-app RAIL windows like WSLg; virgl accelerates OpenGL only
+(Venus/Vulkan only if the QEMU build ships it, no CUDA/DX12); GUI
+clipboard is not synced with Windows yet (terminal copy/paste is
+unchanged). No GPU/CUDA passthrough.
+
 ## Requirements and performance
 
 - 64-bit Windows 10/11, QEMU for Windows (`wsle --install-qemu`
@@ -196,7 +236,8 @@ from scratch (deletes the disk): `wsle --install --force`.
 
 - Real VM boot (seconds with WHPX), not instant startup.
 - No automatic `/mnt/c`: one shared folder you choose, plus scp/sftp.
-- CLI by choice: no GUI/WSLg, no GPU/CUDA, no Windows `.exe`
+- GUI apps run in one WSLEG QEMU window (cage/Wayland), not
+  per-app WSLg RAIL windows; no GPU/CUDA, no Windows `.exe`
   interop from inside Arch. VS Code connects over Remote-SSH.
 - qcow2 disk with native snapshots and clones; Arch is the default
   distro, clones and imports run alongside it, each with its own
@@ -314,7 +355,7 @@ and boot control.
 | Multiple distros at once | Yes, separate disks and ports | Yes |
 | Shared folder | One folder you choose with the Windows dialog (built-in 9P) | Automatic `/mnt/c` for every drive |
 | Instant startup | No: real VM boot, seconds with WHPX | Yes |
-| Linux GUI apps | No, CLI by choice | Yes, WSLg |
+| Linux GUI apps | Yes, WSLEG: cage/Wayland + XWayland in one QEMU window, virgl host OpenGL | Yes, WSLg per-app RAIL windows, GPU-accelerated |
 | GPU / CUDA | No GPU passthrough | Yes, DirectX and CUDA |
 | VS Code | Remote-SSH into Arch | Native WSL extension, one click |
 | Windows `.exe` from Linux | No | Yes, interop built in |
