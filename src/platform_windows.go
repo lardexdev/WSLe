@@ -281,6 +281,14 @@ func hiddenChildAttrs(cmd *exec.Cmd) {
 	}
 }
 
+// guiChildAttrs: WSLEG QEMU gets a REAL visible display window
+// (-display gtk), so no CREATE_NO_WINDOW/HideWindow here.
+func guiChildAttrs(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: createNewProcessGroup,
+	}
+}
+
 func qemuCandidates() []string {
 	c := []string{
 		`C:\Program Files\qemu\qemu-system-x86_64.exe`,

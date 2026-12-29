@@ -1,7 +1,7 @@
 package main
 
 // Hidden QEMU, official Arch ISO, qcow2 disk. Design carried over from
-// verified end to end: -display none, serial stdio in
+// WSLe predecessor 1.3 (verified end to end): -display none, serial stdio in
 // the current console, WHPX with TCG fallback, NAT + SSH, direct kernel
 // boot for the live system with console ttyS0, and for the installed
 // system too when the extracted guest kernel verifies (boot_kernel.go). Install/Installed use
@@ -285,10 +285,53 @@ const (
 	modeInstalled vmMode = "Installed"
 )
 
+// guiEnabled: WSLEG display applies to the installed system only
+// (live/install stay headless serial, as before).
+func (c *Config) guiEnabled(mode vmMode) bool { return c.Gui && mode == modeInstalled }
+
+// guiDisplay: a real QEMU window on Windows (-display gtk, shipped
+// with the official QEMU Windows build); dry-run shows the same GUI
+// arguments on any host so they can be inspected/tested. A non-Windows
+// real run keeps -display none (virtio-gpu still presented to the guest).
+func (c *Config) guiDisplay() string {
+	if runtime.GOOS == "windows" || c.DryRun {
+		if c.GuiGL {
+			// virgl: guest OpenGL is translated by virglrenderer to
+			// the host OpenGL driver (e.g. the RTX 4050 on Windows).
+			return "gtk,gl=on"
+		}
+		return "gtk"
+	}
+	return "none"
+}
+
+// guiDevice is the virtio GPU presented to the guest. With GL on,
+// virtio-vga-gl (VGA-compatible, works with SeaBIOS/GRUB on q35/WHPX
+// and carries virgl); with gui_gl=off, plain virtio-gpu-pci software
+// rendering. PSP mode pins the preferred mode to exactly 480x272.
+func (c *Config) guiDevice() string {
+	dev := "virtio-gpu-pci"
+	if c.GuiGL {
+		dev = "virtio-vga-gl"
+	}
+	if c.GuiPSP {
+		dev += ",xres=480,yres=272"
+	}
+	return dev
+}
+
 func qemuArgs(c *Config, mode vmMode, isoPath string, bf *bootFiles, attempt vmAttempt, installScriptURL string) []string {
 	vga := "none"
+	display := "none"
 	if mode == modeInstall || mode == modeInstalled {
 		vga = "std" // display none: no window, but a VGA is present
+	}
+	if c.guiEnabled(mode) {
+		// WSLEG: virtio-gpu replaces the std VGA; cage/wlroots in the
+		// guest drives it via DRM/KMS (mesa/llvmpipe software rendering
+		// unless virgl is available in the QEMU build).
+		vga = "none"
+		display = c.guiDisplay()
 	}
 	// Machine: q35 by default on Windows (modern PCIe topology, the
 	// combination QEMU/WHPX is most tested with; BIOS GRUB boot and
@@ -298,7 +341,7 @@ func qemuArgs(c *Config, mode vmMode, isoPath string, bf *bootFiles, attempt vmA
 	// SMP topology as one socket of N cores: better guest scheduling
 	// than QEMU's default N sockets.
 	args := []string{
-		"-display", "none", "-vga", vga, "-monitor", "none", "-parallel", "none",
+		"-display", display, "-vga", vga, "-monitor", "none", "-parallel", "none",
 		"-serial", "stdio",
 		"-machine", c.machineType(),
 		"-cpu", attempt.cpu,
@@ -319,6 +362,16 @@ func qemuArgs(c *Config, mode vmMode, isoPath string, bf *bootFiles, attempt vmA
 		"-object", "rng-builtin,id=rng0",
 		"-device", "virtio-rng-pci,rng=rng0",
 	)
+	if c.guiEnabled(mode) {
+		// WSLEG devices: virtio-gpu (DRM/KMS for cage) + usb-tablet
+		// (absolute pointer, no mouse grab mismatch in the window).
+		args = append(args,
+			"-device", c.guiDevice(),
+			"-device", "qemu-xhci,id=wsleusb",
+			"-device", "usb-tablet,bus=wsleusb.0",
+			"-device", "usb-kbd,bus=wsleusb.0",
+		)
+	}
 	if mode == modeInstall || mode == modeInstalled {
 		// Explicit virtio-blk-pci on its own iothread (disk I/O off the
 		// QEMU main loop that also serves serial/net), multiqueue,
@@ -341,7 +394,9 @@ func qemuArgs(c *Config, mode vmMode, isoPath string, bf *bootFiles, attempt vmA
 		)
 	}
 	if len(c.USBDevices) > 0 {
-		args = append(args, "-usb")
+		if !c.guiEnabled(mode) {
+			args = append(args, "-usb")
+		}
 		for _, u := range c.USBDevices {
 			parts := strings.Split(u, ":")
 			if len(parts) == 2 {
@@ -550,7 +605,7 @@ func runVMForeground(c *Config, qemuPath string, mode vmMode, isoPath string, bf
 	for i, attempt := range attempts {
 		args := qemuArgs(c, mode, isoPath, bf, attempt, installScriptURL)
 		if c.DryRun {
-			fmt.Printf(L("WSLe dry-run (%s, accel %s, cpu %s): hidden QEMU command that would run:\n", "WSLe dry-run (%s, accel %s, cpu %s): comando QEMU nascosto che verrebbe eseguito:\n"), mode, attempt.accelArg, attempt.cpu)
+			fmt.Printf(L("WSLe dry-run (%s, accel %s, cpu %s): QEMU command that would run:\n", "WSLe dry-run (%s, accel %s, cpu %s): comando QEMU che verrebbe eseguito:\n"), mode, attempt.accelArg, attempt.cpu)
 			fmt.Println(formatCommand(qemuPath, args))
 			fmt.Printf(L("QEMU stderr -> %s (never on screen); shared 9P 127.0.0.1:%d -> %s (in Arch: ~/shared)\n", "stderr QEMU -> %s (mai a schermo); shared 9P 127.0.0.1:%d -> %s (in Arch: ~/shared)\n"),
 				c.QemuLog, c.SharePort, c.SharedDir)
@@ -566,7 +621,11 @@ func runVMForeground(c *Config, qemuPath string, mode vmMode, isoPath string, bf
 
 		logFile, _ := os.Create(c.QemuLog)
 		cmd := exec.Command(qemuPath, args...)
-		hiddenChildAttrs(cmd)
+		if c.guiEnabled(mode) {
+			guiChildAttrs(cmd) // WSLEG: the display window must show
+		} else {
+			hiddenChildAttrs(cmd)
+		}
 		// Console proxy: paste pacing/bracketed-paste handling on
 		// input, untouched output (OSC 52 copy reaches the terminal).
 		guestIn, errIn := cmd.StdinPipe()
@@ -686,7 +745,11 @@ func runDaemon(c *Config) int {
 		serial, _ := os.Create(c.SerialLog)
 		logFile, _ := os.Create(c.QemuLog)
 		cmd := exec.Command(qemuPath, args...)
-		hiddenChildAttrs(cmd)
+		if c.guiEnabled(modeInstalled) {
+			guiChildAttrs(cmd) // WSLEG: the display window must show
+		} else {
+			hiddenChildAttrs(cmd)
+		}
 		cmd.Stdin = nil
 		cmd.Stdout = serial
 		cmd.Stderr = logFile
@@ -775,6 +838,15 @@ func startDaemonDetached(c *Config) error {
 	if c.Nested {
 		cmd.Env = append(cmd.Env, "WSLE_NESTED=1")
 	}
+	if c.Gui {
+		cmd.Env = append(cmd.Env, "WSLE_GUI=1")
+	}
+	if !c.GuiGL {
+		cmd.Env = append(cmd.Env, "WSLE_GUI_GL=0")
+	}
+	if c.GuiPSP {
+		cmd.Env = append(cmd.Env, "WSLE_GUI_PSP=1")
+	}
 	// Daemon log lines follow the interface language of this session.
 	cmd.Env = append(cmd.Env, "WSLE_DISTRO="+c.Distro, "WSLE_LANG="+currentLang, "WSLE_BOOT="+c.bootModeEffective())
 	detachAttrs(cmd)
@@ -826,6 +898,15 @@ func applyDaemonEnv(c *Config) {
 	}
 	if os.Getenv("WSLE_NESTED") == "1" {
 		c.Nested = true
+	}
+	if os.Getenv("WSLE_GUI") == "1" {
+		c.Gui = true
+	}
+	if os.Getenv("WSLE_GUI_GL") == "0" {
+		c.GuiGL = false
+	}
+	if os.Getenv("WSLE_GUI_PSP") == "1" {
+		c.GuiPSP = true
 	}
 	if v := os.Getenv("WSLE_BOOT"); v == "kernel" || v == "bios" {
 		c.BootMode = v

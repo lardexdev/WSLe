@@ -149,6 +149,10 @@ func detachAttrs(cmd *exec.Cmd) {
 // Windows build sets CREATE_NO_WINDOW + HideWindow.
 func hiddenChildAttrs(cmd *exec.Cmd) {}
 
+// guiChildAttrs: no-op on Unix; the Windows build leaves the
+// WSLEG QEMU display window visible.
+func guiChildAttrs(cmd *exec.Cmd) {}
+
 func qemuCandidates() []string { return nil }
 
 func sshClientName() string { return "ssh" }

@@ -59,7 +59,9 @@ func TestSilentInvisibleStartup(t *testing.T) {
 	if n := strings.Count(string(q), "hiddenChildAttrs(cmd)"); n < 3 {
 		t.Errorf("qemu.go hiddenChildAttrs calls = %d, want >=3 (qemu-img, foreground, daemon)", n)
 	}
-	if !strings.Contains(string(q), `"-display", "none"`) {
-		t.Error("qemu.go lost -display none")
+	// Headless default stays -display none; the WSLEG gtk window is
+	// opt-in only (guiEnabled), never the default start.
+	if !strings.Contains(string(q), `display := "none"`) || !strings.Contains(string(q), "guiEnabled(mode)") {
+		t.Error("qemu.go lost headless -display none default / WSLEG opt-in gate")
 	}
 }

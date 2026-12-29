@@ -170,6 +170,28 @@ func sshExec(c *Config, command []string, tty bool) (int, error) {
 	return 0, nil
 }
 
+// sshExecCapture runs a command over SSH and captures its output.
+func sshExecCapture(c *Config, command []string) (string, int, error) {
+	ssh, err := findSSH()
+	if err != nil {
+		return "", 1, err
+	}
+	parts := make([]string, len(command))
+	for i, a := range command {
+		parts[i] = shellQuote(a)
+	}
+	args := append(sshArgs(c, false), strings.Join(parts, " "))
+	cmd := exec.Command(ssh, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			return string(out), ee.ExitCode(), nil
+		}
+		return string(out), 1, err
+	}
+	return string(out), 0, nil
+}
+
 // sshInteractive opens a shell session over SSH (VM already on).
 func sshInteractive(c *Config) (int, error) {
 	ssh, err := findSSH()

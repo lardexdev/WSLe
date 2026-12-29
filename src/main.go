@@ -28,6 +28,9 @@ Usage: wsle [options] [-- command...]
   wsle --list --verbose         List distros and their state (Arch Running/Stopped)
   wsle --status                 State, paths, configuration
   wsle --start                  Start Arch in the background (like the WSL service)
+  wsle --gui [app...]           WSLEG: Wayland GUI window (cage + XWayland in Arch,
+                                default app foot, virgl host GL on); --config gui=on keeps it
+  wsle --gui --psp [app...]     PSP mode: exactly 480x272@60Hz (also --psp alone)
   wsle --shutdown               Shut Arch down cleanly (poweroff via SSH)
   wsle --terminate Arch         Stop Arch forcibly (like pulling the plug)
   wsle --unregister Arch        Delete disk/installation, keep cached ISO (confirmation)
@@ -159,6 +162,9 @@ Uso: wsle [opzioni] [-- comando...]
   wsle --list --verbose         Elenca le distro e lo stato (Arch Running/Stopped)
   wsle --status                 Stato, percorsi, configurazione
   wsle --start                  Accende Arch in background (come il servizio WSL)
+  wsle --gui [app...]           WSLEG: finestra GUI Wayland (cage + XWayland in Arch,
+                                app predefinita foot, GL host virgl attivo); --config gui=on la mantiene
+  wsle --gui --psp [app...]     Modalità PSP: esattamente 480x272@60Hz (anche --psp da solo)
   wsle --shutdown               Spegne Arch pulito (poweroff via SSH)
   wsle --terminate Arch         Ferma Arch forzato (come staccare la spina)
   wsle --unregister Arch        Cancella disco/installazione, conserva ISO (conferma)
@@ -406,6 +412,22 @@ func parseArgs(c *Config, args []string) (*options, error) {
 				o.sharedArg = args[i]
 				i++
 			}
+		case a == "--gui" || a == "--psp":
+			o.action = "gui"
+			if a == "--psp" {
+				c.GuiPSP = true
+			}
+			for _, rest := range args[i+1:] {
+				switch rest {
+				case "--dry-run":
+					c.DryRun = true
+				case "--psp":
+					c.GuiPSP = true
+				default:
+					o.subArgs = append(o.subArgs, rest)
+				}
+			}
+			i = len(args)
 		case a == "--fix":
 			o.action = "fix"
 			i++
@@ -849,6 +871,7 @@ func cmdStatus(c *Config, needsFix bool) int {
 	fmt.Printf(L("Install detection: %s\n", "Rilevamento installazione: %s\n"), detectionLabel(source))
 	fmt.Printf(L("Console autologin: %s\n", "Autologin console: %s\n"), autologinLabel(c))
 	fmt.Printf(L("Boot mode: %s\n", "Modalità avvio: %s\n"), bootModeLabel(c))
+	fmt.Printf(L("GUI (WSLEG): %s\n", "Interfaccia grafica (WSLEG): %s\n"), guiLabel(c))
 	if missing := missingInstallPieces(c); len(missing) > 0 {
 		fmt.Printf(L("Missing: %s\n", "Manca: %s\n"), strings.Join(missing, ", "))
 	}
@@ -1193,6 +1216,7 @@ func cmdDoctor(c *Config, needsFix bool) int {
 		line("WARN", L("Missing for an installed Arch: ", "Manca per un Arch installato: ")+strings.Join(missing, ", ")+".")
 	}
 	line("OK", L("Console autologin: ", "Autologin console: ")+autologinLabel(c)+L(" (applied by wsle --fix / at install).", " (applicato da wsle --fix / all'installazione)."))
+	fmt.Println(L("  [info] GUI (WSLEG): ", "  [info] Interfaccia grafica (WSLEG): ") + guiLabel(c) + L(". Guest packages (cage, xorg-xwayland, foot, mesa, seatd) are installed on the first wsle --gui run.", ". I pacchetti guest (cage, xorg-xwayland, foot, mesa, seatd) si installano alla prima esecuzione di wsle --gui."))
 	if c.installed() {
 		if c.bootModeEffective() == "bios" {
 			fmt.Println(L("  [info] Boot mode: bios (SeaBIOS + GRUB). Direct kernel boot: wsle --config boot=kernel", "  [info] Modalità avvio: bios (SeaBIOS + GRUB). Boot diretto da kernel: wsle --config boot=kernel"))
@@ -1470,6 +1494,8 @@ func run(args []string) int {
 			return code
 		}
 		return code
+	case "gui":
+		return cmdGui(c, o.subArgs)
 	case "start":
 		if vmRunning(c) > 0 {
 			fmt.Println(L("Arch is already running.", "Arch è già in esecuzione."))

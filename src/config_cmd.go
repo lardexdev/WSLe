@@ -49,18 +49,18 @@ func boolWord(b bool) string {
 func cmdConfig(c *Config, pairs []string) (int, error) {
 	if len(pairs) == 0 {
 		fmt.Println(L("WSLe configuration (effective values):", "Configurazione WSLe (valori effettivi):"))
-		fmt.Printf("  memory=%s\n  cpus=%d\n  cpu=%s%s\n  machine=%s%s\n  accel=%s\n  boot=%s%s\n  quiet=%s\n  autologin=%s\n  lang=%s (%s)\n  guestLocale=%s\n  guestTimezone=%s\n",
+		fmt.Printf("  memory=%s\n  cpus=%d\n  cpu=%s%s\n  machine=%s%s\n  accel=%s\n  boot=%s%s\n  quiet=%s\n  autologin=%s\n  gui=%s\n  gui_gl=%s\n  lang=%s (%s)\n  guestLocale=%s\n  guestTimezone=%s\n",
 			c.Memory, c.cpus(),
 			c.cpuModelEffective(), autoNote(c.CpuModel == ""),
 			c.machineType(), autoNote(c.Machine == ""),
-			c.Accel, c.bootModeEffective(), autoNote(c.BootMode == ""), boolWord(c.QuietBoot), boolWord(c.Autologin),
+			c.Accel, c.bootModeEffective(), autoNote(c.BootMode == ""), boolWord(c.QuietBoot), boolWord(c.Autologin), boolWord(c.Gui), boolWord(c.GuiGL),
 			currentLang, langSourceLabel(), currentGuestLocale().Locale, guestTimezone())
 		fmt.Println(L(
 			"Change with: wsle --config cpu=host machine=q35 memory=8G cpus=4",
 			"Cambia con: wsle --config cpu=host machine=q35 memory=8G cpus=4"))
 		fmt.Println(L(
-			"Keys: memory, cpus, cpu (host|max|auto), machine (q35|pc|auto), accel (auto|whpx|tcg), boot (kernel|bios), quiet (on|off), autologin (on|off), lang (en|it).",
-			"Chiavi: memory, cpus, cpu (host|max|auto), machine (q35|pc|auto), accel (auto|whpx|tcg), boot (kernel|bios), quiet (on|off), autologin (on|off), lang (en|it)."))
+			"Keys: memory, cpus, cpu (host|max|auto), machine (q35|pc|auto), accel (auto|whpx|tcg), boot (kernel|bios), quiet (on|off), autologin (on|off), gui (on|off), gui_gl (on|off), lang (en|it).",
+			"Chiavi: memory, cpus, cpu (host|max|auto), machine (q35|pc|auto), accel (auto|whpx|tcg), boot (kernel|bios), quiet (on|off), autologin (on|off), gui (on|off), gui_gl (on|off), lang (en|it)."))
 		return 0, nil
 	}
 	st, err := c.readState()
@@ -133,6 +133,18 @@ func cmdConfig(c *Config, pairs []string) (int, error) {
 				return 1, err
 			}
 			st.Autologin, c.Autologin = &b, b
+		case "gui":
+			b, err := parseOnOff(v)
+			if err != nil {
+				return 1, err
+			}
+			st.Gui, c.Gui = &b, b
+		case "gui_gl":
+			b, err := parseOnOff(v)
+			if err != nil {
+				return 1, err
+			}
+			st.GuiGL, c.GuiGL = &b, b
 		case "lang":
 			l := normalizeLang(v)
 			if l == "" {
@@ -143,8 +155,8 @@ func cmdConfig(c *Config, pairs []string) (int, error) {
 			currentLangSource = "saved"
 		default:
 			return 1, fmt.Errorf("%s", L(
-				"unknown config key: "+k+" (memory, cpus, cpu, machine, accel, boot, quiet, autologin, lang)",
-				"chiave di configurazione sconosciuta: "+k+" (memory, cpus, cpu, machine, accel, boot, quiet, autologin, lang)"))
+				"unknown config key: "+k+" (memory, cpus, cpu, machine, accel, boot, quiet, autologin, gui, gui_gl, lang)",
+				"chiave di configurazione sconosciuta: "+k+" (memory, cpus, cpu, machine, accel, boot, quiet, autologin, gui, gui_gl, lang)"))
 		}
 	}
 	if err := c.saveState(st); err != nil {

@@ -1,10 +1,10 @@
 package main
 
-// Paths and state. WSLe data paths
-// (%LOCALAPPDATA%\WSLe: wsle.qcow2, state.json, iso\, boot\,
-// logs\, qemu.pid): an existing Arch installation is adopted
+// Paths and state. WSLe uses THE SAME paths as WSLe predecessor 1.3
+// (%LOCALAPPDATA%\WSLe predecessor: wsle.qcow2, state.json, iso\, boot\,
+// logs\, qemu.pid): an Arch already installed by WSLe predecessor is adopted
 // in place, without moving or deleting anything. The original
-// previous state is kept in state.json.wsle.bak at the first
+// WSLe predecessor state is kept in state.json.wsle.bak at the first
 // migration.
 
 import (
@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	wsleVersion  = "1.4.9"
+	wsleVersion  = "1.5.0"
 	distroName   = "Arch"
 	defaultUser  = "antonio"
 	defaultSSH   = 2222
@@ -66,6 +66,9 @@ type Config struct {
 	Accel         string   // auto|whpx|tcg
 	QuietBoot     bool     // quieter guest boot (GRUB quiet loglevel)
 	BootMode      string   // kernel|bios|"" (default kernel: direct boot, BIOS fallback)
+	Gui           bool     // WSLEG Wayland GUI: QEMU display window (wsle --gui / --config gui=on)
+	GuiGL         bool     // virgl host-GL acceleration, default ON (wsle --config gui_gl=off)
+	GuiPSP        bool     // PSP mode: exactly 480x272@60 (wsle --gui --psp)
 	BootIso       string
 	CustomKernel  string
 	CustomInitrd  string
@@ -78,7 +81,7 @@ type State struct {
 	Installed bool   `json:"installed"`
 	User      string `json:"user,omitempty"`
 	SSHPort   int    `json:"sshPort,omitempty"`
-	// WSLe fields (absent in older states)
+	// WSLe fields (absent in WSLe predecessor 1.3 states)
 	WSLeVersion   string   `json:"wsleVersion,omitempty"`
 	SharedDir     string   `json:"sharedDir,omitempty"`
 	Memory        string   `json:"memory,omitempty"`
@@ -105,6 +108,8 @@ type State struct {
 	Accel         string `json:"accel,omitempty"`    // auto|whpx|tcg
 	QuietBoot     *bool  `json:"quietBoot,omitempty"`
 	BootMode      string `json:"bootMode,omitempty"` // kernel|bios (wsle --config boot=...)
+	Gui           *bool  `json:"gui,omitempty"`      // WSLEG GUI display (wsle --config gui=on|off)
+	GuiGL         *bool  `json:"guiGl,omitempty"`    // virgl host GL, nil = ON (wsle --config gui_gl=on|off)
 }
 
 // Two data locations are checked on every start: the current WSLe
@@ -238,6 +243,7 @@ func loadConfig() *Config {
 		User:         defaultUser,
 		SharedDir:    defaultSharedDir(),
 		Autologin:    true,
+		GuiGL:        true,
 		Accel:        "auto",
 		QuietBoot:    true,
 	}
@@ -277,6 +283,12 @@ func loadConfig() *Config {
 			c.QuietBoot = *st.QuietBoot
 		}
 		c.BootMode = st.BootMode
+		if st.Gui != nil {
+			c.Gui = *st.Gui
+		}
+		if st.GuiGL != nil {
+			c.GuiGL = *st.GuiGL
+		}
 		c.LastAccel = st.LastAccel
 		c.LastAccelNote = st.LastAccelNote
 	}
@@ -464,7 +476,7 @@ func adoptDiskIfNeeded(c *Config) bool {
 		st.SharePort = c.SharePort
 	}
 	if st.Hostname == "" {
-		st.Hostname = "wsle" // hostname of existing installations
+		st.Hostname = "wsle" // hostname of WSLe predecessor installations
 	}
 	if err := c.saveState(st); err != nil {
 		fmt.Println(L(
@@ -488,7 +500,7 @@ func adoptDiskIfNeeded(c *Config) bool {
 	return true
 }
 
-// migrate adopts an existing Arch installation: same disk, same
+// migrate adopts an existing WSLe predecessor installation: same disk, same
 // paths, state extended with the WSLe fields and a backup of the
 // original. It moves and deletes no data. It returns true if this was
 // a existing Arch installation (vconsole/shared fix still due).
@@ -512,7 +524,7 @@ func (c *Config) migrate() bool {
 	if _, err := os.Stat(c.DiskPath); err != nil && !st.Installed {
 		return false
 	}
-	// One-time backup of the original state.
+	// One-time backup of the original WSLe predecessor state.
 	bak := c.StatePath + ".wsle.bak"
 	if _, err := os.Stat(bak); os.IsNotExist(err) {
 		if b, err := os.ReadFile(c.StatePath); err == nil {
@@ -523,7 +535,7 @@ func (c *Config) migrate() bool {
 		st.SharedDir = c.SharedDir
 	}
 	if st.Hostname == "" {
-		st.Hostname = "wsle" // hostname of existing installations
+		st.Hostname = "wsle" // hostname of WSLe predecessor installations
 	}
 	_ = c.saveState(st)
 	return st.Installed && !st.FixApplied
