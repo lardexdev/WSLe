@@ -1,7 +1,7 @@
 package main
 
 // Hidden QEMU, official Arch ISO, qcow2 disk. Design carried over from
-// WSLe predecessor 1.3 (verified end to end): -display none, serial stdio in
+// ArchShell 1.3 (verified end to end): -display none, serial stdio in
 // the current console, WHPX with TCG fallback, NAT + SSH, direct kernel
 // boot for the live system with console ttyS0, and for the installed
 // system too when the extracted guest kernel verifies (boot_kernel.go). Install/Installed use
@@ -318,6 +318,40 @@ func (c *Config) guiDevice() string {
 		dev += ",xres=480,yres=272"
 	}
 	return dev
+}
+
+// qemuDeviceListed reports whether `qemu -device help` output lists
+// the named device. Lines look like:
+//
+//	name "virtio-vga-gl", bus PCI, desc "..."
+func qemuDeviceListed(helpOutput, name string) bool {
+	return strings.Contains(helpOutput, `name "`+name+`"`)
+}
+
+// probeGuiGL checks, before the VM starts, that this QEMU build
+// actually has the virgl device. The official Windows QEMU build is
+// not guaranteed to ship virglrenderer: without it, asking for
+// virtio-vga-gl makes QEMU exit at startup instead of opening the
+// GUI window. When the device is missing, fall back for this start
+// only (config untouched) to virtio-gpu-pci + plain gtk, i.e.
+// llvmpipe in the guest, and say so plainly. The fallback reaches
+// the daemon through WSLE_GUI_GL=0, set from c.GuiGL below.
+func probeGuiGL(c *Config) {
+	if !c.Gui || !c.GuiGL || c.DryRun {
+		return
+	}
+	qemuPath := findQemu()
+	if qemuPath == "" {
+		return // requireQemu reports the missing QEMU properly.
+	}
+	out, err := exec.Command(qemuPath, "-device", "help").CombinedOutput()
+	if err == nil && qemuDeviceListed(string(out), "virtio-vga-gl") {
+		return
+	}
+	c.GuiGL = false
+	fmt.Println(L(
+		"WSLEG WARNING: this QEMU build has no virtio-vga-gl device (no virglrenderer), so host-GL/virgl cannot run: falling back to virtio-gpu-pci + software rendering (llvmpipe) for this start. Your gui_gl setting is unchanged.",
+		"WSLEG AVVISO: questa build di QEMU non ha il device virtio-vga-gl (niente virglrenderer), quindi virgl su GPU host non può partire: per questo avvio ripiego su virtio-gpu-pci + rendering software (llvmpipe). La tua impostazione gui_gl resta invariata."))
 }
 
 func qemuArgs(c *Config, mode vmMode, isoPath string, bf *bootFiles, attempt vmAttempt, installScriptURL string) []string {
@@ -802,6 +836,7 @@ func runDaemon(c *Config) int {
 
 // startDaemonDetached launches `wsle __daemon` detached from the console.
 func startDaemonDetached(c *Config) error {
+	probeGuiGL(c)
 	exe, err := os.Executable()
 	if err != nil {
 		return err

@@ -81,13 +81,13 @@ func TestGuiParseArgsAndScripts(t *testing.T) {
 		t.Fatalf("parse --gui: o=%+v dry=%v err=%v", o, c.DryRun, err)
 	}
 	prov := guiProvisionScript(&Config{User: "antonio"})
-	for _, want := range []string{"cage", "xorg-xwayland", "foot", "mesa", "seatd", "pacman -Sy --needed --noconfirm", "systemctl enable --now seatd"} {
+	for _, want := range []string{"cage", "xorg-xwayland", "foot", "mesa", "seatd", "pacman -Syu --needed --noconfirm", "systemctl enable --now seatd"} {
 		if !strings.Contains(prov, want) {
 			t.Errorf("provision script lacks %q", want)
 		}
 	}
 	launch := guiLaunchCommand(&Config{GuiGL: true}, nil)
-	for _, want := range []string{"cage -- foot", "XDG_RUNTIME_DIR", "LIBSEAT_BACKEND=seatd", "WAYLAND_DISPLAY", "GALLIUM_DRIVER=virpipe"} {
+	for _, want := range []string{"cage -- foot", "XDG_RUNTIME_DIR", "LIBSEAT_BACKEND=seatd", "WAYLAND_DISPLAY", "GALLIUM_DRIVER=virpipe", "DISPLAY=\"${DISPLAY:-:0}\" glxinfo"} {
 		if !strings.Contains(launch, want) {
 			t.Errorf("launch command lacks %q: %s", want, launch)
 		}
@@ -131,5 +131,18 @@ func TestGuiVirglOffAndPSP(t *testing.T) {
 	}
 	if loadConfig().GuiGL {
 		t.Fatal("gui_gl=off not persisted")
+	}
+}
+
+func TestQemuDeviceListed(t *testing.T) {
+	help := "name \"virtio-gpu-pci\", bus PCI\nname \"virtio-vga-gl\", bus PCI, desc \"Virtio VGA\"\n"
+	if !qemuDeviceListed(help, "virtio-vga-gl") {
+		t.Error("virtio-vga-gl must be found in -device help output")
+	}
+	if qemuDeviceListed(help, "virtio-vga") {
+		t.Error("prefix must not match a longer device name")
+	}
+	if qemuDeviceListed("", "virtio-vga-gl") {
+		t.Error("empty help output lists nothing")
 	}
 }

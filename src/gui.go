@@ -41,7 +41,8 @@ for p in %s; do
 done
 if [ -n "$missing" ]; then
   echo "[WSLe] __M_GUI_INSTALL__$missing"
-  pacman -Sy --needed --noconfirm $missing
+  # -Syu, never -Sy alone: Arch does not support partial upgrades.
+  pacman -Syu --needed --noconfirm $missing
 else
   echo "[WSLe] __M_GUI_PRESENT__"
 fi
@@ -101,7 +102,7 @@ func guiLaunchCommand(c *Config, app []string) string {
 		`nohup ` + appCmd + ` >>~/.cache/wsle-gui.log 2>&1 & ` +
 		`else nohup cage -- ` + appCmd + ` >>~/.cache/wsle-gui.log 2>&1 & fi; ` +
 		`sleep 2; ` + pspMode +
-		`renderer=$(glxinfo -B 2>/dev/null | grep -i 'OpenGL renderer' | head -n1); ` +
+		`renderer=$(DISPLAY="${DISPLAY:-:0}" glxinfo -B 2>/dev/null | grep -i 'OpenGL renderer' | head -n1); ` +
 		`echo "WSLEG_RENDERER: ${renderer:-unknown}"; ` +
 		`pgrep -x cage >/dev/null && echo WSLEG_CAGE_RUNNING || { echo WSLEG_CAGE_FAILED; tail -n 20 ~/.cache/wsle-gui.log; exit 1; }`
 }
